@@ -1,90 +1,47 @@
 
-name: Build Vanta AI APK
-
-on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-
-jobs:
-  build:
-    runs-on: ubuntu-24.04
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-
-      - name: Install Android toolchain
-        run: |
-          yes | sdkmanager --licenses
-          sdkmanager --install \
-            "platforms;android-37.2" \
-            "platform-tools" \
-            "ndk;27.2.12479018" \
-            "cmake;3.22.1"
-
-      - name: Restore native source
-        run: |
-          git init upstream-source
-          git -C upstream-source remote add origin https://github.com/jegly/OfflineLLM.git
-
-          git -C upstream-source fetch --depth=1 origin e4ecda77f49fd014de4231b15c3413bc3b3ae4fb
-          git -C upstream-source checkout FETCH_HEAD
-
-          git -C upstream-source submodule update --init --recursive
-
-          test -f upstream-source/llama.cpp/CMakeLists.txt
-
-          rm -rf llama.cpp
-          cp -a upstream-source/llama.cpp ./llama.cpp
-
-          test -f llama.cpp/CMakeLists.txt
-
       - name: Download Vulkan dependencies
         run: |
-          git clone --depth=1 https://github.com/KhronosGroup/Vulkan-Headers.git
-          git clone --depth=1 https://github.com/KhronosGroup/SPIRV-Headers.git
+          newest() {
+            git ls-remote --tags --refs "$1" "$2" \
+              | sed 's#.*refs/tags/##' \
+              | sort -V \
+              | tail -n1
+          }
+
+          VULKAN_TAG=$(newest https://github.com/KhronosGroup/Vulkan-Headers.git 'v1.*')
+          SPIRV_TAG=$(newest https://github.com/KhronosGroup/SPIRV-Headers.git 'vulkan-sdk-*')
+
+          echo "Vulkan-Headers tag: $VULKAN_TAG"
+          echo "SPIRV-Headers tag: $SPIRV_TAG"
+
+          git clone --depth 1 --branch "$VULKAN_TAG" \
+            https://github.com/KhronosGroup/Vulkan-Headers.git
+
+          git clone --depth 1 --branch "$SPIRV_TAG" \
+            https://github.com/KhronosGroup/SPIRV-Headers.git
 
       - name: Install SPIRV-Headers
         run: |
           cmake -S SPIRV-Headers -B SPIRV-Headers/build \
-            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/spirv-install"
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/SPIRV-Headers/install"
 
-          cmake --build SPIRV-Headers/build --target install --parallel 2
+          cmake --install SPIRV-Headers/build
 
-          echo "CMAKE_PREFIX_PATH=$GITHUB_WORKSPACE/spirv-install" >> "$GITHUB_ENV"
+          CONFIG_FILE=$(find "$GITHUB_WORKSPACE/SPIRV-Headers/install" \
+            -name "SPIRV-HeadersConfig.cmake" -print -quit)
 
-          find "$GITHUB_WORKSPACE/spirv-install" \
-            -name "SPIRV-HeadersConfig.cmake" -print
+          if [ -z "$CONFIG_FILE" ]; then
+            echo "ERROR: SPIRV-HeadersConfig.cmake was not installed"
+            find SPIRV-Headers/install -maxdepth 6 -type f
+            exit 1
+          fi
 
-      - name: Verify dependencies
+          echo "Found config: $CONFIG_FILE"
+          echo "SPIRV-Headers_DIR=$(dirname "$CONFIG_FILE")" >> "$GITHUB_ENV"
+          echo "CMAKE_PREFIX_PATH=$GITHUB_WORKSPACE/SPIRV-Headers/install" >> "$GITHUB_ENV"
+
+      - name: Verify SPIRV-Headers
         run: |
-          test -f llama.cpp/CMakeLists.txt
-
-          find "$GITHUB_WORKSPACE/spirv-install" \
-            -name "SPIRV-HeadersConfig.cmake" | grep .
-
-          echo "Native dependencies are ready."
-
-      - name: Build APK
-        run: |
-          chmod +x ./gradlew
-          ./gradlew --no-daemon assembleDebug
-
-      - name: Upload Vanta AI APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Vanta-AI-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 7
+          echo "SPIRV-Headers_DIR=$SPIRV-Headers_DIR"
+          test -f "$SPIRV-Headers_DIR/SPIRV-HeadersConfig.cmake"
+          echo "SPIRV-Headers is ready."
