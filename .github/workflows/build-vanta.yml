@@ -1,4 +1,60 @@
 
+name: Build Vanta AI APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android toolchain
+        run: |
+          yes | sdkmanager --licenses
+
+          sdkmanager --install \
+            "platforms;android-37.2" \
+            "platform-tools" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
+
+      - name: Restore native source
+        run: |
+          git init upstream-source
+
+          git -C upstream-source remote add origin \
+            https://github.com/jegly/OfflineLLM.git
+
+          git -C upstream-source fetch --depth=1 origin \
+            e4ecda77f49fd014de4231b15c3413bc3b3ae4fb
+
+          git -C upstream-source checkout FETCH_HEAD
+
+          git -C upstream-source submodule update --init --recursive
+
+          test -f upstream-source/llama.cpp/CMakeLists.txt
+
+          rm -rf llama.cpp
+          cp -a upstream-source/llama.cpp ./llama.cpp
+
+          test -f llama.cpp/CMakeLists.txt
+
       - name: Download Vulkan dependencies
         run: |
           newest() {
@@ -8,8 +64,16 @@
               | tail -n1
           }
 
-          VULKAN_TAG=$(newest https://github.com/KhronosGroup/Vulkan-Headers.git 'v1.*')
-          SPIRV_TAG=$(newest https://github.com/KhronosGroup/SPIRV-Headers.git 'vulkan-sdk-*')
+          VULKAN_TAG=$(newest \
+            https://github.com/KhronosGroup/Vulkan-Headers.git 'v1.*')
+
+          SPIRV_TAG=$(newest \
+            https://github.com/KhronosGroup/SPIRV-Headers.git 'vulkan-sdk-*')
+
+          if [ -z "$VULKAN_TAG" ] || [ -z "$SPIRV_TAG" ]; then
+            echo "Could not find Vulkan dependency tags"
+            exit 1
+          fi
 
           echo "Vulkan-Headers tag: $VULKAN_TAG"
           echo "SPIRV-Headers tag: $SPIRV_TAG"
@@ -25,23 +89,46 @@
           cmake -S SPIRV-Headers -B SPIRV-Headers/build \
             -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/SPIRV-Headers/install"
 
+          cmake --build SPIRV-Headers/build --parallel 2
+
           cmake --install SPIRV-Headers/build
 
-          CONFIG_FILE=$(find "$GITHUB_WORKSPACE/SPIRV-Headers/install" \
+          CONFIG_FILE=$(find \
+            "$GITHUB_WORKSPACE/SPIRV-Headers/install" \
             -name "SPIRV-HeadersConfig.cmake" -print -quit)
 
           if [ -z "$CONFIG_FILE" ]; then
             echo "ERROR: SPIRV-HeadersConfig.cmake was not installed"
-            find SPIRV-Headers/install -maxdepth 6 -type f
+            find SPIRV-Headers/install -maxdepth 7 -type f
             exit 1
           fi
 
           echo "Found config: $CONFIG_FILE"
-          echo "SPIRV-Headers_DIR=$(dirname "$CONFIG_FILE")" >> "$GITHUB_ENV"
-          echo "CMAKE_PREFIX_PATH=$GITHUB_WORKSPACE/SPIRV-Headers/install" >> "$GITHUB_ENV"
 
-      - name: Verify SPIRV-Headers
+          echo "SPIRV-Headers_DIR=$(dirname "$CONFIG_FILE")" \
+            >> "$GITHUB_ENV"
+
+          echo "CMAKE_PREFIX_PATH=$GITHUB_WORKSPACE/SPIRV-Headers/install" \
+            >> "$GITHUB_ENV"
+
+      - name: Verify native dependencies
         run: |
-          echo "SPIRV-Headers_DIR=$SPIRV-Headers_DIR"
+          test -f llama.cpp/CMakeLists.txt
+
           test -f "$SPIRV-Headers_DIR/SPIRV-HeadersConfig.cmake"
+
+          echo "llama.cpp source is ready."
           echo "SPIRV-Headers is ready."
+
+      - name: Build APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Upload Vanta AI APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vanta-AI-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
