@@ -33,7 +33,7 @@ jobs:
             "ndk;27.2.12479018" \
             "cmake;3.22.1"
 
-      - name: Restore exact native source and Vulkan headers
+      - name: Restore native source
         run: |
           git init upstream-source
           git -C upstream-source remote add origin https://github.com/jegly/OfflineLLM.git
@@ -43,26 +43,38 @@ jobs:
 
           git -C upstream-source submodule update --init --recursive
 
-          # Verify upstream llama.cpp source
           test -f upstream-source/llama.cpp/CMakeLists.txt
 
-          # Copy llama.cpp into the expected project directory
           rm -rf llama.cpp
           cp -a upstream-source/llama.cpp ./llama.cpp
 
-          # Verify copied source
           test -f llama.cpp/CMakeLists.txt
 
-          # Download Vulkan headers
+      - name: Download Vulkan dependencies
+        run: |
           git clone --depth=1 https://github.com/KhronosGroup/Vulkan-Headers.git
           git clone --depth=1 https://github.com/KhronosGroup/SPIRV-Headers.git
 
-      - name: Verify native source
+      - name: Install SPIRV-Headers
         run: |
-          echo "Checking llama.cpp..."
-          ls -la llama.cpp
+          cmake -S SPIRV-Headers -B SPIRV-Headers/build \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/spirv-install"
+
+          cmake --build SPIRV-Headers/build --target install --parallel 2
+
+          echo "CMAKE_PREFIX_PATH=$GITHUB_WORKSPACE/spirv-install" >> "$GITHUB_ENV"
+
+          find "$GITHUB_WORKSPACE/spirv-install" \
+            -name "SPIRV-HeadersConfig.cmake" -print
+
+      - name: Verify dependencies
+        run: |
           test -f llama.cpp/CMakeLists.txt
-          echo "llama.cpp source is ready."
+
+          find "$GITHUB_WORKSPACE/spirv-install" \
+            -name "SPIRV-HeadersConfig.cmake" | grep .
+
+          echo "Native dependencies are ready."
 
       - name: Build APK
         run: |
@@ -76,4 +88,3 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
-
