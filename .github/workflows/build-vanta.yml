@@ -1,3 +1,4 @@
+
 name: Build Vanta AI APK
 
 on:
@@ -36,14 +37,32 @@ jobs:
         run: |
           git init upstream-source
           git -C upstream-source remote add origin https://github.com/jegly/OfflineLLM.git
+
           git -C upstream-source fetch --depth=1 origin e4ecda77f49fd014de4231b15c3413bc3b3ae4fb
           git -C upstream-source checkout FETCH_HEAD
+
           git -C upstream-source submodule update --init --recursive
 
+          # Verify upstream llama.cpp source
+          test -f upstream-source/llama.cpp/CMakeLists.txt
+
+          # Copy llama.cpp into the expected project directory
+          rm -rf llama.cpp
           cp -a upstream-source/llama.cpp ./llama.cpp
 
+          # Verify copied source
+          test -f llama.cpp/CMakeLists.txt
+
+          # Download Vulkan headers
           git clone --depth=1 https://github.com/KhronosGroup/Vulkan-Headers.git
           git clone --depth=1 https://github.com/KhronosGroup/SPIRV-Headers.git
+
+      - name: Verify native source
+        run: |
+          echo "Checking llama.cpp..."
+          ls -la llama.cpp
+          test -f llama.cpp/CMakeLists.txt
+          echo "llama.cpp source is ready."
 
       - name: Build APK
         run: |
@@ -56,3 +75,5 @@ jobs:
           name: Vanta-AI-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 7
+
