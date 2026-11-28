@@ -1,4 +1,3 @@
-
 name: Build Vanta AI APK
 
 on:
@@ -36,24 +35,32 @@ jobs:
 
       - name: Restore native source
         run: |
-          git init upstream-source
+          git clone https://github.com/jegly/OfflineLLM.git upstream-source
 
-          git -C upstream-source remote add origin \
-            https://github.com/jegly/OfflineLLM.git
+          git -C upstream-source checkout e4ecda77f49fd014de4231b15c3413bc3b3ae4fb
 
-          git -C upstream-source fetch --depth=1 origin \
-            e4ecda77f49fd014de4231b15c3413bc3b3ae4fb
+          git -C upstream-source submodule sync --recursive
 
-          git -C upstream-source checkout FETCH_HEAD
+          git -C upstream-source submodule update --init --recursive --force
 
-          git -C upstream-source submodule update --init --recursive
+          echo "Checking submodule status:"
+          git -C upstream-source submodule status
 
-          test -f upstream-source/llama.cpp/CMakeLists.txt
+          echo "Checking downloaded llama.cpp:"
+          ls -la upstream-source/llama.cpp
+
+          if [ ! -f upstream-source/llama.cpp/CMakeLists.txt ]; then
+            echo "ERROR: llama.cpp submodule was not downloaded correctly"
+            git -C upstream-source ls-tree HEAD llama.cpp
+            exit 1
+          fi
 
           rm -rf llama.cpp
           cp -a upstream-source/llama.cpp ./llama.cpp
 
           test -f llama.cpp/CMakeLists.txt
+
+          echo "llama.cpp is ready."
 
       - name: Download Vulkan dependencies
         run: |
@@ -113,12 +120,13 @@ jobs:
 
       - name: Verify native dependencies
         run: |
+          echo "Checking llama.cpp..."
           test -f llama.cpp/CMakeLists.txt
 
+          echo "Checking SPIRV-Headers..."
           test -f "$SPIRV-Headers_DIR/SPIRV-HeadersConfig.cmake"
 
-          echo "llama.cpp source is ready."
-          echo "SPIRV-Headers is ready."
+          echo "All native dependencies are ready."
 
       - name: Build APK
         run: |
