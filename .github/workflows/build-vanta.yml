@@ -89,11 +89,9 @@ jobs:
           set(SPIRV-Headers_FOUND TRUE)
           EOF
 
-          echo "SPIRV-Headers_DIR=$GITHUB_WORKSPACE/spirv-cmake" \
-            >> "$GITHUB_ENV"
+          echo "SPIRV_HEADERS_DIR=$GITHUB_WORKSPACE/spirv-cmake" >> "$GITHUB_ENV"
 
-          echo "CMAKE_PREFIX_PATH=$GITHUB_WORKSPACE/spirv-cmake" \
-            >> "$GITHUB_ENV"
+          echo "CMAKE_PREFIX_PATH=$GITHUB_WORKSPACE/spirv-cmake" >> "$GITHUB_ENV"
 
           echo "SPIRV-Headers CMake package configured."
 
@@ -109,7 +107,7 @@ jobs:
           test -f SPIRV-Headers/include/spirv/unified1/spirv.h
 
           echo "Checking CMake package..."
-          test -f "$SPIRV-Headers_DIR/SPIRV-HeadersConfig.cmake"
+          test -f "$SPIRV_HEADERS_DIR/SPIRV-HeadersConfig.cmake"
 
           echo "All native dependencies are ready."
 
