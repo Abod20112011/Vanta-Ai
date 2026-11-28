@@ -1,29 +1,36 @@
-
 name: Build Vanta AI APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches:
+      - main
 
 jobs:
   build:
     runs-on: ubuntu-24.04
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - uses: android-actions/setup-android@v4
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
 
       - name: Install Android toolchain
         run: |
-          sdkmanager "platforms;android-37" "ndk;27.2.12479018" "cmake;3.22.1"
-          yes | sdkmanager --licenses >/dev/null
+          yes | sdkmanager --licenses
+          sdkmanager --install \
+            "platforms;android-37.2" \
+            "platform-tools" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
 
       - name: Restore exact native source and Vulkan headers
         run: |
@@ -32,14 +39,20 @@ jobs:
           git -C upstream-source fetch --depth=1 origin e4ecda77f49fd014de4231b15c3413bc3b3ae4fb
           git -C upstream-source checkout FETCH_HEAD
           git -C upstream-source submodule update --init --recursive
+
           cp -a upstream-source/llama.cpp ./llama.cpp
+
           git clone --depth=1 https://github.com/KhronosGroup/Vulkan-Headers.git
           git clone --depth=1 https://github.com/KhronosGroup/SPIRV-Headers.git
 
       - name: Build APK
-        run: ./gradlew --no-daemon assembleDebug
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon assembleDebug
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload Vanta AI APK
+        uses: actions/upload-artifact@v4
         with:
           name: Vanta-AI-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
