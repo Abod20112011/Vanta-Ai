@@ -14,7 +14,7 @@ jobs:
     steps:
       # 1. Download project and all Git submodules
       - name: Checkout Vanta AI
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
