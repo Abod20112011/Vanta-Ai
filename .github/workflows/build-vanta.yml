@@ -12,18 +12,24 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
-      - name: Checkout repository
+      # 1. Download project and all Git submodules
+      - name: Checkout Vanta AI
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
+      # 2. Java
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
+      # 3. Android SDK
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
+      # 4. Install Android build tools
       - name: Install Android toolchain
         run: |
           yes | sdkmanager --licenses
@@ -34,88 +40,105 @@ jobs:
             "ndk;27.2.12479018" \
             "cmake;3.22.1"
 
-      - name: Restore native source
+      # 5. Verify llama.cpp submodule
+      - name: Verify llama.cpp
         run: |
-          git clone https://github.com/jegly/OfflineLLM.git upstream-source
+          echo "Checking llama.cpp submodule..."
 
-          git -C upstream-source checkout e4ecda77f49fd014de4231b15c3413bc3b3ae4fb
+          git submodule status
 
-          git -C upstream-source submodule sync --recursive
-
-          git -C upstream-source submodule update --init --recursive --force
-
-          echo "Checking llama.cpp..."
-
-          if [ ! -f upstream-source/llama.cpp/CMakeLists.txt ]; then
-            echo "ERROR: llama.cpp was not downloaded"
-            git -C upstream-source submodule status
-            ls -la upstream-source
+          if [ ! -f llama.cpp/CMakeLists.txt ]; then
+            echo "ERROR: llama.cpp submodule is missing."
+            ls -la llama.cpp || true
             exit 1
           fi
 
-          rm -rf llama.cpp
-          cp -a upstream-source/llama.cpp ./llama.cpp
-
-          test -f llama.cpp/CMakeLists.txt
-
           echo "llama.cpp is ready."
 
+      # 6. Download official Vulkan headers
       - name: Download Vulkan dependencies
+        shell: bash
         run: |
-          git clone --depth 1 \
-            --branch v1.4.351 \
+          set -e
+
+          newest() {
+            git ls-remote --tags --refs "$1" "$2" \
+              | sed 's#.*refs/tags/##' \
+              | sort -V \
+              | tail -n1
+          }
+
+          VULKAN_TAG=$(newest \
+            https://github.com/KhronosGroup/Vulkan-Headers.git 'v1.*')
+
+          SPIRV_TAG=$(newest \
+            https://github.com/KhronosGroup/SPIRV-Headers.git 'vulkan-sdk-*')
+
+          if [ -z "$VULKAN_TAG" ] || [ -z "$SPIRV_TAG" ]; then
+            echo "ERROR: Could not find Vulkan dependency versions."
+            exit 1
+          fi
+
+          echo "Vulkan-Headers: $VULKAN_TAG"
+          echo "SPIRV-Headers: $SPIRV_TAG"
+
+          git clone --depth 1 --branch "$VULKAN_TAG" \
             https://github.com/KhronosGroup/Vulkan-Headers.git
 
-          git clone --depth 1 \
+          git clone --depth 1 --branch "$SPIRV_TAG" \
             https://github.com/KhronosGroup/SPIRV-Headers.git
 
-          test -d Vulkan-Headers/include/vulkan
-          test -d SPIRV-Headers/include/spirv
-
-          echo "Vulkan dependencies downloaded."
-
-      - name: Configure SPIRV-Headers CMake package
+      # 7. Install SPIRV-Headers in the exact path expected by Gradle
+      - name: Install SPIRV-Headers
         run: |
-          mkdir -p "$GITHUB_WORKSPACE/spirv-cmake"
+          set -e
 
-          cat > "$GITHUB_WORKSPACE/spirv-cmake/SPIRV-HeadersConfig.cmake" <<EOF
-          if(NOT TARGET SPIRV-Headers::SPIRV-Headers)
-            add_library(SPIRV-Headers::SPIRV-Headers INTERFACE IMPORTED)
-            set_target_properties(SPIRV-Headers::SPIRV-Headers PROPERTIES
-              INTERFACE_INCLUDE_DIRECTORIES "$GITHUB_WORKSPACE/SPIRV-Headers/include"
-            )
-          endif()
+          cmake \
+            -S SPIRV-Headers \
+            -B SPIRV-Headers/build \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/SPIRV-Headers/install"
 
-          set(SPIRV-Headers_FOUND TRUE)
-          EOF
+          cmake --install SPIRV-Headers/build
 
-          echo "SPIRV_HEADERS_DIR=$GITHUB_WORKSPACE/spirv-cmake" >> "$GITHUB_ENV"
+          echo "Checking installed CMake package..."
 
-          echo "CMAKE_PREFIX_PATH=$GITHUB_WORKSPACE/spirv-cmake" >> "$GITHUB_ENV"
+          CONFIG_FILE="$GITHUB_WORKSPACE/SPIRV-Headers/install/share/cmake/SPIRV-Headers/SPIRV-HeadersConfig.cmake"
 
-          echo "SPIRV-Headers CMake package configured."
+          if [ ! -f "$CONFIG_FILE" ]; then
+            echo "ERROR: Expected SPIRV-Headers config was not found."
+            echo "Searching installation directory:"
+            find SPIRV-Headers/install -type f
+            exit 1
+          fi
 
+          echo "SPIRV-Headers installed successfully."
+
+      # 8. Verify all native dependencies
       - name: Verify native dependencies
         run: |
-          echo "Checking llama.cpp..."
+          set -e
+
           test -f llama.cpp/CMakeLists.txt
-
-          echo "Checking Vulkan-Headers..."
           test -f Vulkan-Headers/include/vulkan/vulkan.h
+          test -f SPIRV-Headers/include/spirv/unified1/spirv.hpp
 
-          echo "Checking SPIRV-Headers..."
-          test -f SPIRV-Headers/include/spirv/unified1/spirv.h
+          test -f SPIRV-Headers/install/share/cmake/SPIRV-Headers/SPIRV-HeadersConfig.cmake
 
-          echo "Checking CMake package..."
-          test -f "$SPIRV_HEADERS_DIR/SPIRV-HeadersConfig.cmake"
+          test -f smollm/src/main/cpp/CMakeLists.txt
 
-          echo "All native dependencies are ready."
+          echo "All native dependencies verified."
 
-      - name: Build APK
+      # 9. Build APK
+      - name: Build Vanta AI APK
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon assembleDebug
 
+          ./gradlew \
+            --no-daemon \
+            --stacktrace \
+            assembleDebug
+
+      # 10. Upload APK
       - name: Upload Vanta AI APK
         uses: actions/upload-artifact@v4
         with:
